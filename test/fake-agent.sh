@@ -11,6 +11,16 @@ case "$mode" in
     echo "work" >> src/a.ts
     git add -A && git commit -qm "fake agent work"
     ;;
+  record)
+    echo "$HIVE_MODEL" > .fake-model
+    echo "work" >> src/a.ts
+    git add -A && git commit -qm "fake agent work"
+    ;;
+  spend)
+    echo '{"usage":{"total_tokens":100}}'
+    echo "work" >> src/a.ts
+    git add -A && git commit -qm "fake agent work"
+    ;;
   nocommit)
     echo "thought about it" > /dev/null
     ;;

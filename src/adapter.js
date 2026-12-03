@@ -1,12 +1,14 @@
 /**
- * Turn a prompt into a spawn spec: { file, args }.
- * The prompt is always passed as one argument, never through a shell, so backticks,
- * dollars and quotes in code snippets cannot be interpreted.
+ * Turn a prompt into a spawn spec: { file, args, env }.
+ * The prompt is always one argv element, never a shell string.
  */
-export function buildSpec({ adapter = "dsh", exec, prompt }) {
-  if (exec) return { file: exec, args: [prompt] };
-  if (adapter === "dsh") return { file: "dsh", args: ["headless", prompt] };
-  if (adapter === "claude") return { file: "claude", args: ["-p", prompt] };
-  if (adapter === "codex") return { file: "codex", args: ["exec", prompt] };
+export function buildSpec({ adapter = "dsh", exec, prompt, model, args = [] }) {
+  const extra = args.filter(Boolean);
+  const env = model ? { HIVE_MODEL: model } : {};
+  if (exec) return { file: exec, args: [prompt, ...extra], env };
+
+  if (adapter === "dsh") return { file: "dsh", args: ["headless", ...extra, prompt], env };
+  if (adapter === "claude") return { file: "claude", args: ["-p", prompt, ...(model ? ["--model", model] : []), ...extra], env };
+  if (adapter === "codex") return { file: "codex", args: ["exec", ...(model ? ["--model", model] : []), ...extra, prompt], env };
   throw new Error("unknown adapter: " + adapter);
 }

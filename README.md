@@ -62,6 +62,11 @@ hive-tasks show auth-takes-an-object-dea2
 | --in-place | run acceptance in the working tree instead of a HEAD snapshot |
 | --no-triage | skip conflict resolution |
 | --dry-run | render the prompts and claim nothing |
+| --roles .hive/roles.yaml | role -> adapter/model/prompt map |
+| --budget 200k | stop taking cards when the round has spent this many tokens |
+| --max-attempts 2 | block the card instead of failing it once attempt reaches this |
+| stats [--since 24h] | aggregate the event log |
+| plan --goal "..." [--apply] | run the queen, validate plan.json, create the cards |
 
 ## Why it does not use worktrees
 
@@ -78,6 +83,31 @@ self-reported completion.
 
 Shadow mode is the one exception: the agent writes to a temp directory and the runner is
 the only committer, through moc commit --set.
+
+## Roles, budget and the queen
+
+A role maps to an adapter, a model and a contract file:
+
+```yaml
+# .hive/roles.yaml
+queen: { model: deepseek-pro,   prompt: .hive/roles/queen.md }
+coder: { model: deepseek-flash, prompt: .hive/roles/coder.md }
+tester: { model: deepseek-flash }
+```
+
+The contract file is injected at the top of the prompt. --budget stops the round once the
+agents have reported that many tokens; --max-attempts turns a card that keeps failing into
+a blocked card with the reason "re-slice", so the queue stops retrying the same mistake.
+
+The queen is a role, not a service: hive-run plan --goal "..." spawns one planner that
+writes plan.json, and the runner validates it (every card needs an acceptance command, at
+most --max-cards) before creating anything. Without --apply it only prints the plan.
+
+```bash
+hive-run plan --goal "auth takes an object" --max-cards 6 --file .hive/plan.json
+hive-run plan --goal "..." --file .hive/plan.json --apply
+hive-run stats --since 24h
+```
 
 ## Limits
 

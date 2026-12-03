@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- **plan**: a queen role that writes plan.json. The runner validates it (an acceptance
+  command on every card, at most --max-cards) and only creates cards with --apply.
+- **stats**: aggregate .hive/events.jsonl (runs, success rate, average duration, tokens,
+  slowest cards, triage count), with --since and --json.
+- **roles.yaml**: role -> adapter/model/prompt/args, loaded at start; a role contract
+  file is injected into the prompt.
+- **--budget**: token ceiling for a round; agents that report usage are counted, and the
+  round stops taking cards when it is reached.
+- **--max-attempts**: a card that keeps failing is blocked with the reason "re-slice"
+  instead of being retried forever.
+- Events now carry tokens per run.
+
 ## [1.1.1] - 2026-12-03
 
 ### Changed

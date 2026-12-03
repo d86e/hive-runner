@@ -61,6 +61,11 @@ hive-tasks show auth-takes-an-object-dea2
 | --in-place | 验收在当前工作区跑，而不是 HEAD 快照 |
 | --no-triage | 跳过冲突处理 |
 | --dry-run | 只渲染 prompt，不认领 |
+| --roles .hive/roles.yaml | 角色 → 适配器/模型/契约文件 |
+| --budget 200k | 本轮用掉这么多 token 后不再领新卡 |
+| --max-attempts 2 | 达到尝试上限时把卡 block，而不是继续 fail |
+| stats [--since 24h] | 聚合事件日志 |
+| plan --goal "..." [--apply] | 起蜂皇、校验 plan.json、创建卡片 |
 
 ## 为什么不用 worktree
 
@@ -71,6 +76,29 @@ worktree 解决的是**合并正确性**，那是 merge-on-commit 的活。runne
 **agent 提交。** runner 从不写代码、从不合并；它只检查 HEAD 有没有前进、验收过不过。退出但没有提交 = 失败，这比任何"自称完成"都硬。
 
 影子模式是唯一例外：agent 写临时目录，runner 是唯一提交者（走 moc commit --set）。
+
+## 角色、预算和蜂皇
+
+角色映射到适配器、模型和一份契约文件：
+
+```yaml
+# .hive/roles.yaml
+queen: { model: deepseek-pro,   prompt: .hive/roles/queen.md }
+coder: { model: deepseek-flash, prompt: .hive/roles/coder.md }
+tester: { model: deepseek-flash }
+```
+
+契约文件会被插到 prompt 开头。--budget 在本轮累计 token 达到上限后停止领卡；
+--max-attempts 把反复失败的卡变成 blocked（理由写 "re-slice"），队列因此不会一直重试同一个错误。
+
+蜂皇是角色不是服务：hive-run plan --goal "..." 起一个 planner 写 plan.json，
+runner 校验它（每张卡必须有验收命令、不超过 --max-cards）后才创建。不加 --apply 只打印。
+
+```bash
+hive-run plan --goal "auth 改成对象入参" --max-cards 6 --file .hive/plan.json
+hive-run plan --goal "..." --file .hive/plan.json --apply
+hive-run stats --since 24h
+```
 
 ## 限制
 

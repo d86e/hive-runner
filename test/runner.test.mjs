@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import { addTask, FAKE, git, listTasks, makeRepo, runRunner } from "./helpers.mjs";
+import { addTask, FAKE, git, listTasks, makeRepo, runRunner, tasks } from "./helpers.mjs";
 
 function run(dir, env, args = [], extra = {}) {
   return runRunner(dir, ["--exec", FAKE, "--agent", "runner-1", ...args], env, extra);
@@ -76,4 +78,64 @@ test("shadow mode commits the agent files through moc", () => {
   const card = listTasks(dir, env)[0];
   assert.equal(card.state, "done");
   assert.match(git(dir, ["show", "HEAD:src/a.ts"]), /shadow work/);
+});
+
+test("roles.yaml picks the model and the role contract", () => {
+  const { dir, env } = makeRepo();
+  fs.mkdirSync(path.join(dir, ".hive", "roles"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".hive", "roles", "coder.md"), "ROLE-MARKER: keep it small\n");
+  fs.writeFileSync(path.join(dir, ".hive", "roles.yaml"), [
+    "coder:",
+    "  model: test-model",
+    "  prompt: .hive/roles/coder.md",
+    "",
+  ].join("\n"));
+  addTask(dir, ["--title", "roled", "--role", "coder", "--scope", "src/a.ts"], env);
+
+  const result = run(dir, env, [], { FAKE_MODE: "record" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(fs.readFileSync(path.join(dir, ".fake-model"), "utf8"), /test-model/);
+  assert.match(fs.readFileSync(path.join(dir, ".fake-prompt.md"), "utf8"), /ROLE-MARKER/);
+});
+
+test("the token budget stops the round", () => {
+  const { dir, env } = makeRepo();
+  addTask(dir, ["--title", "one"], env);
+  addTask(dir, ["--title", "two"], env);
+  const result = run(dir, env, ["--concurrency", "1", "--budget", "50"], { FAKE_MODE: "spend" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /budget/);
+  const states = listTasks(dir, env).map((card) => card.state);
+  assert.equal(states.filter((state) => state === "done").length, 1);
+  assert.equal(states.filter((state) => state === "pending").length, 1);
+});
+
+test("a card at the attempt limit is blocked instead of failed", () => {
+  const { dir, env } = makeRepo();
+  const id = addTask(dir, ["--title", "stuck"], env);
+  run(dir, env, [], { FAKE_MODE: "fail" });
+  assert.equal(listTasks(dir, env)[0].state, "failed");
+
+  tasks(dir, ["retry", id], env);
+  run(dir, env, ["--max-attempts", "2"], { FAKE_MODE: "fail" });
+  const card = listTasks(dir, env).find((entry) => entry.id === id);
+  assert.equal(card.state, "blocked");
+  assert.match(card.reason, /re-slice/);
+});
+
+test("stats summarise the event log", () => {
+  const { dir, env } = makeRepo();
+  addTask(dir, ["--title", "counted"], env);
+  run(dir, env);
+  const stats = runRunner(dir, ["stats", "--json", "--agent", "r"], env);
+  assert.equal(stats.status, 0, stats.stderr);
+  const summary = JSON.parse(stats.stdout);
+  assert.equal(summary.runs, 1);
+  assert.equal(summary.done, 1);
+});
+
+test("plan requires a goal", () => {
+  const { dir, env } = makeRepo();
+  const result = runRunner(dir, ["plan", "--agent", "q"], env);
+  assert.equal(result.status, 2);
 });

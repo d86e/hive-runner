@@ -2,9 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { exe, installSignalHandlers, parseDuration, run, spawnLong, tail } from "./util.js";
-import { renderConflictPrompt, renderTaskPrompt } from "./prompt.js";
+import { renderConflictPrompt, renderPlannerPrompt, renderTaskPrompt } from "./prompt.js";
 import { buildSpec } from "./adapter.js";
 import { changedSince, headSha, verifyInPlace, verifySnapshot } from "./verify.js";
+import { loadRoles, readRolePrompt, roleConfig } from "./config.js";
+import { extractUsage, parseBudget } from "./usage.js";
+import { parseSince, readEvents, renderStats, summarize } from "./stats.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -13,25 +16,25 @@ const USAGE = [
   "",
   "USAGE",
   "  hive-run [--once] [--concurrency N] [--max-tasks N] [--role R]",
+  "           [--roles .hive/roles.yaml] [--budget 200k] [--max-attempts 2]",
   "           [--timeout 15m] [--ttl 5m] [--agent NAME]",
   "           [--adapter dsh|claude|codex] [--exec PATH]",
   "           [--shadow] [--in-place] [--no-triage] [--dry-run] [--json]",
+  "  hive-run stats [--since 24h] [--json]",
+  "  hive-run plan --goal \"...\" [--file plan.json] [--max-cards 8] [--apply]",
   "",
-  "  --once        run one round and exit (default)",
-  "  --watch       keep taking rounds; back off when nothing is ready",
-  "  --concurrency how many agents may run at once (default 3)",
-  "  --max-tasks   stop after this many cards in one round",
-  "  --role        only take cards with this role",
-  "  --timeout     hard limit per agent (default 15m)",
-  "  --ttl         claim/lease time, renewed at 60% (default 5m)",
-  "  --exec        run this executable with the prompt as its only argument",
-  "  --shadow      agents write to a temp directory; the runner commits with moc",
-  "  --in-place    run acceptance in the working tree instead of a HEAD snapshot",
-  "  --no-triage   do not resolve recorded conflicts first",
-  "  --dry-run     render prompts, claim nothing",
+  "  --roles         role -> adapter/model/prompt map (default .hive/roles.yaml)",
+  "  --budget        token budget for the round; stop taking cards when reached",
+  "  --max-attempts  block a card instead of failing it once attempt reaches this",
+  "  --once          one round and exit (default)",
+  "  --watch         keep taking rounds; back off when nothing is ready",
+  "  --concurrency   how many agents may run at once (default 3)",
+  "  --timeout       hard limit per agent (default 15m); the process group is killed",
+  "  --shadow        agents write to a temp directory; the runner commits with moc",
+  "  --in-place      run acceptance in the working tree instead of a HEAD snapshot",
   "",
   "ENVIRONMENT",
-  "  HIVE_AGENT, HIVE_TASKS_BIN, HIVE_BIN, MOC_BIN",
+  "  HIVE_AGENT, HIVE_TASKS_BIN, HIVE_BIN, MOC_BIN, HIVE_MODEL",
 ].join("\n");
 
 function fail(message, code = 1) {
@@ -47,6 +50,7 @@ function value(argv, index, flag) {
 
 function parse(argv) {
   const options = {
+    command: "run",
     watch: false,
     concurrency: 3,
     maxTasks: Infinity,
@@ -61,10 +65,20 @@ function parse(argv) {
     triage: true,
     dryRun: false,
     json: false,
+    rolesPath: ".hive/roles.yaml",
+    budget: Infinity,
+    maxAttempts: 2,
+    goal: null,
+    planFile: ".hive/plan.json",
+    apply: false,
+    maxCards: 8,
+    sinceMs: 24 * 60 * 60 * 1000,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--watch") options.watch = true;
+    if (arg === "stats") options.command = "stats";
+    else if (arg === "plan") options.command = "plan";
+    else if (arg === "--watch") options.watch = true;
     else if (arg === "--once") options.watch = false;
     else if (arg === "--concurrency") options.concurrency = Number(value(argv, i++, arg));
     else if (arg === "--max-tasks") options.maxTasks = Number(value(argv, i++, arg));
@@ -79,6 +93,14 @@ function parse(argv) {
     else if (arg === "--no-triage") options.triage = false;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--json") options.json = true;
+    else if (arg === "--roles") options.rolesPath = value(argv, i++, arg);
+    else if (arg === "--budget") options.budget = parseBudget(value(argv, i++, arg), Infinity);
+    else if (arg === "--max-attempts") options.maxAttempts = Number(value(argv, i++, arg));
+    else if (arg === "--goal") options.goal = value(argv, i++, arg);
+    else if (arg === "--file" || arg === "--plan-file") options.planFile = value(argv, i++, arg);
+    else if (arg === "--apply") options.apply = true;
+    else if (arg === "--max-cards") options.maxCards = Number(value(argv, i++, arg));
+    else if (arg === "--since") options.sinceMs = parseSince(value(argv, i++, arg), options.sinceMs);
     else if (arg === "-h" || arg === "--help") { process.stdout.write(USAGE + "\n"); process.exit(0); }
     else if (arg === "-V" || arg === "--version") { process.stdout.write(VERSION + "\n"); process.exit(0); }
     else fail("unknown option: " + arg, 2);
@@ -109,14 +131,11 @@ function appendEvent(repoPath, event) {
 }
 
 function recallFor(repoPath, task) {
-  if (!task.scope || task.scope.length === 0) return [];
-  const result = run(exe("hive", "HIVE_BIN"), ["recall", task.scope[0], "--json"], { cwd: repoPath });
+  const first = (task.scope || []).find((entry) => !entry.startsWith("resource:"));
+  if (!first) return [];
+  const result = run(exe("hive", "HIVE_BIN"), ["recall", first, "--json"], { cwd: repoPath });
   if (result.code !== 0) return [];
-  try {
-    return JSON.parse(result.stdout || "[]").map((item) => item.text).filter(Boolean);
-  } catch {
-    return [];
-  }
+  try { return JSON.parse(result.stdout || "[]").map((item) => item.text).filter(Boolean); } catch { return []; }
 }
 
 function startHeartbeat(task, options, repoPath) {
@@ -124,9 +143,7 @@ function startHeartbeat(task, options, repoPath) {
   const ttl = Math.round(options.ttlMs / 1000) + "s";
   const timer = setInterval(() => {
     run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["renew", task.id, "--agent", options.agent, "--ttl", ttl], { cwd: repoPath });
-    if (task.scope && task.scope.length > 0) {
-      run(exe("hive", "HIVE_BIN"), ["renew", ...task.scope, "--ttl", ttl], { cwd: repoPath });
-    }
+    if (task.scope && task.scope.length > 0) run(exe("hive", "HIVE_BIN"), ["renew", ...task.scope, "--ttl", ttl], { cwd: repoPath });
   }, interval);
   timer.unref();
   return timer;
@@ -175,7 +192,7 @@ async function triage(options, repoPath, agent) {
   return { id: conflict.id, code: result.code, timedOut: result.timedOut };
 }
 
-async function workOne(task, options, repoPath, agent) {
+async function workOne(task, options, repoPath, agent, roles, budgetState) {
   const started = Date.now();
   const claim = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["claim", task.id, "--agent", agent, "--ttl", Math.round(options.ttlMs / 1000) + "s"], { cwd: repoPath });
   if (claim.code !== 0) return { id: task.id, state: "skipped", reason: tail(claim.stderr) };
@@ -184,33 +201,46 @@ async function workOne(task, options, repoPath, agent) {
   let card = task;
   try { card = JSON.parse(detail.stdout || "null") || task; } catch { /* use the ready snapshot */ }
 
+  const config = roleConfig(roles, card.role);
+  const adapter = config.adapter || options.adapter;
+  const roleContract = readRolePrompt(repoPath, config.prompt);
   const lessons = recallFor(repoPath, card);
   const shadowDir = options.shadow ? fs.mkdtempSync(path.join(os.tmpdir(), "hive-shadow-")) : null;
-  const prompt = renderTaskPrompt({ task: card, lessons, reason: card.reason || "", agent, shadowDir, repoTop: repoPath });
+  const prompt = renderTaskPrompt({ task: card, lessons, reason: card.reason || "", agent, shadowDir, repoTop: repoPath, roleContract });
 
   if (options.dryRun) {
-    process.stdout.write("\n--- " + task.id + " ---\n" + prompt + "\n");
+    process.stdout.write("\n--- " + task.id + " (" + card.role + ") ---\n" + prompt + "\n");
     if (shadowDir) fs.rmSync(shadowDir, { recursive: true, force: true });
     return { id: task.id, state: "dry-run" };
   }
 
+  const spec = buildSpec({ adapter, exec: options.exec, prompt, model: config.model, args: config.args });
   const before = headSha({ top: repoPath });
   const heartbeat = startHeartbeat(card, options, repoPath);
-  const result = await spawnLong(buildSpec({ adapter: options.adapter, exec: options.exec, prompt }), {
+  const result = await spawnLong(spec, {
     cwd: repoPath,
-    env: { HIVE_AGENT: agent, ...(shadowDir ? { HIVE_SHADOW_DIR: shadowDir } : {}) },
+    env: { HIVE_AGENT: agent, ...spec.env, ...(shadowDir ? { HIVE_SHADOW_DIR: shadowDir } : {}) },
     timeoutMs: options.timeoutMs,
   });
   clearInterval(heartbeat);
 
+  const tokens = extractUsage(result.stdout);
+  budgetState.tokens += tokens;
+
   const finish = (state, reason) => {
     const head = headSha({ top: repoPath }) || "";
-    const record = state === "done"
-      ? run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["done", card.id, "--sha", head, "--verdict", "pass"], { cwd: repoPath })
-      : run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["fail", card.id, "--reason", tail(reason || "unknown")], { cwd: repoPath });
+    let recorded;
+    if (state === "done") {
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["done", card.id, "--sha", head, "--verdict", "pass"], { cwd: repoPath });
+    } else if (options.maxAttempts > 0 && (card.attempt || 0) >= options.maxAttempts) {
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["block", card.id, "--reason", "re-slice: " + tail(reason || "repeated failure")], { cwd: repoPath });
+      state = "blocked";
+    } else {
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["fail", card.id, "--reason", tail(reason || "unknown")], { cwd: repoPath });
+    }
     if (shadowDir) fs.rmSync(shadowDir, { recursive: true, force: true });
-    appendEvent(repoPath, { actor: agent, kind: "task_run", task: card.id, role: card.role, exit: result.code, durationMs: Date.now() - started, state });
-    return { id: card.id, state, reason, exit: result.code, durationMs: Date.now() - started, recorded: record.code === 0 };
+    appendEvent(repoPath, { actor: agent, kind: "task_run", task: card.id, role: card.role, exit: result.code, durationMs: Date.now() - started, state, tokens });
+    return { id: card.id, state, reason, exit: result.code, durationMs: Date.now() - started, tokens, recorded: recorded.code === 0 };
   };
 
   if (result.timedOut) return finish("failed", "timeout after " + Math.round(options.timeoutMs / 1000) + "s");
@@ -220,9 +250,7 @@ async function workOne(task, options, repoPath, agent) {
     const files = collectShadowFiles(shadowDir);
     if (files.length > 0) {
       const args = ["commit", "-m", "task " + card.id + ": " + card.title];
-      for (const file of files) {
-        args.push("--set", path.relative(shadowDir, file).split(path.sep).join("/") + "=" + file);
-      }
+      for (const file of files) args.push("--set", path.relative(shadowDir, file).split(path.sep).join("/") + "=" + file);
       const committed = run(exe("moc", "MOC_BIN"), args, { cwd: repoPath });
       if (committed.code !== 0) return finish("failed", "moc commit failed: " + tail(committed.stderr));
     }
@@ -241,14 +269,17 @@ async function workOne(task, options, repoPath, agent) {
   return finish("done", null);
 }
 
-async function round(options, repoPath, agent) {
+function listCards(repoPath) {
+  const result = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["list", "--json"], { cwd: repoPath });
+  if (result.code !== 0) return [];
+  try { return JSON.parse(result.stdout || "[]"); } catch { return []; }
+}
+
+async function round(options, repoPath, agent, roles, budgetState) {
   const results = [];
   if (options.triage) {
     const triaged = await triage(options, repoPath, agent);
-    if (triaged) {
-      const state = triaged.skipped ? "skipped" : triaged.dryRun ? "dry-run" : triaged.code === 0 ? "done" : "failed";
-      results.push({ id: "conflict:" + triaged.id, state });
-    }
+    if (triaged) results.push({ id: "conflict:" + triaged.id, state: triaged.skipped ? "skipped" : triaged.dryRun ? "dry-run" : triaged.code === 0 ? "done" : "failed" });
   }
 
   const ready = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["ready", "--json", "--limit", String(Math.max(options.concurrency * 2, 4))], { cwd: repoPath });
@@ -260,10 +291,66 @@ async function round(options, repoPath, agent) {
   tasks = tasks.slice(0, options.maxTasks);
 
   for (let i = 0; i < tasks.length; i += options.concurrency) {
+    if (budgetState.tokens >= options.budget) {
+      results.push({ id: "budget", state: "stopped", reason: "token budget reached (" + budgetState.tokens + ")" });
+      break;
+    }
     const batch = tasks.slice(i, i + options.concurrency);
-    results.push(...await Promise.all(batch.map((task) => workOne(task, options, repoPath, agent))));
+    results.push(...await Promise.all(batch.map((task) => workOne(task, options, repoPath, agent, roles, budgetState))));
   }
   return results;
+}
+
+function commandStats(options, repoPath) {
+  const events = readEvents(repoPath);
+  const summary = summarize(events, { sinceMs: options.sinceMs });
+  if (options.json) process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+  else process.stdout.write(renderStats(summary) + "\n");
+}
+
+function validatePlan(plan, maxCards) {
+  if (!Array.isArray(plan) || plan.length === 0) return "plan must be a non-empty array";
+  if (plan.length > maxCards) return "plan has " + plan.length + " cards, more than --max-cards " + maxCards;
+  const keys = new Set();
+  for (const entry of plan) {
+    if (!entry || !entry.title) return "every card needs a title";
+    if (!entry.acceptance || !String(entry.acceptance).trim()) return "card \"" + entry.title + "\" has no acceptance command";
+    if (entry.key) keys.add(entry.key);
+  }
+  return null;
+}
+
+async function commandPlan(options, repoPath, agent, roles) {
+  if (!options.goal) fail("plan needs --goal", 2);
+  const cards = listCards(repoPath);
+  const planFile = path.resolve(repoPath, options.planFile);
+  const prompt = renderPlannerPrompt({ goal: options.goal, maxCards: options.maxCards, repoTop: repoPath, cards, planFile });
+  const config = roleConfig(roles, "queen");
+  const spec = buildSpec({ adapter: config.adapter || options.adapter, exec: options.exec, prompt, model: config.model, args: config.args });
+
+  if (options.dryRun) {
+    process.stdout.write(prompt + "\n");
+    return;
+  }
+
+  const result = await spawnLong(spec, { cwd: repoPath, env: { HIVE_AGENT: agent, ...spec.env }, timeoutMs: options.timeoutMs });
+  if (result.code !== 0) fail("planner exited " + result.code + ": " + tail(result.stderr));
+
+  if (!fs.existsSync(planFile)) fail("planner did not write " + options.planFile);
+  let plan;
+  try { plan = JSON.parse(fs.readFileSync(planFile, "utf8")); } catch { fail("plan file is not valid JSON"); }
+  const problem = validatePlan(plan, options.maxCards);
+  if (problem) fail(problem);
+
+  if (!options.apply) {
+    process.stdout.write("plan has " + plan.length + " cards (dry run; add --apply to create them)\n");
+    for (const entry of plan) process.stdout.write("  " + (entry.key || "-") + "  " + entry.role + "  " + entry.title + "\n");
+    return;
+  }
+
+  const created = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["plan", "--file", planFile], { cwd: repoPath });
+  if (created.code !== 0) fail("hive-tasks plan failed: " + tail(created.stderr));
+  process.stdout.write(created.stdout);
 }
 
 export async function main(argv) {
@@ -271,10 +358,15 @@ export async function main(argv) {
   const options = parse(argv);
   const agent = identity(options);
   const repoPath = repoTop(process.cwd());
+  const roles = loadRoles(repoPath, options.rolesPath);
 
+  if (options.command === "stats") return commandStats(options, repoPath);
+  if (options.command === "plan") return commandPlan(options, repoPath, agent, roles);
+
+  const budgetState = { tokens: 0 };
   let backoff = 1000;
   for (;;) {
-    const results = await round(options, repoPath, agent);
+    const results = await round(options, repoPath, agent, roles, budgetState);
     if (options.json) process.stdout.write(JSON.stringify(results, null, 2) + "\n");
     else {
       for (const item of results) process.stdout.write("[" + item.state + "] " + item.id + (item.reason ? " — " + item.reason : "") + "\n");
@@ -284,7 +376,7 @@ export async function main(argv) {
     const failed = results.some((item) => item.state === "failed");
     if (!options.watch) process.exit(failed ? 1 : 0);
 
-    const worked = results.some((item) => item.state === "done" || item.state === "failed");
+    const worked = results.some((item) => item.state === "done" || item.state === "failed" || item.state === "blocked");
     if (!worked) {
       await new Promise((resolve) => setTimeout(resolve, backoff));
       backoff = Math.min(backoff * 2, 5000);
