@@ -1,0 +1,44 @@
+{
+  "name": "hive-runner",
+  "version": "1.1.0",
+  "description": "One round of agent work: triage conflicts, take task cards, spawn an agent per card, verify on a HEAD snapshot, record the result.",
+  "type": "module",
+  "bin": {
+    "hive-run": "bin/hive-run.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "SPEC.md",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "lint": "node scripts/lint.mjs"
+  },
+  "keywords": [
+    "git",
+    "agents",
+    "runner",
+    "dispatcher",
+    "multi-agent",
+    "ai-agents",
+    "tasks"
+  ],
+  "license": "MIT",
+  "author": "Tommy <thf85@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/d86e/hive-runner.git"
+  },
+  "bugs": {
+    "url": "https://github.com/d86e/hive-runner/issues"
+  },
+  "homepage": "https://github.com/d86e/hive-runner#readme"
+}

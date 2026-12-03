@@ -1,0 +1,37 @@
+name: Bug report
+description: A round did the wrong thing
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: hive-runner version
+      description: hive-run --version
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: node -v, git --version, adapter, OS
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands, the card, and the runner output
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true

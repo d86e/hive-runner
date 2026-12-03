@@ -1,0 +1,88 @@
+# hive-runner
+
+[English](README.md) · **简体中文**
+
+[![CI](https://github.com/d86e/hive-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/d86e/hive-runner/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**蜂群还缺一样东西：谁来把 agent 拉起来。hive-run 跑一轮——先解冲突、再领卡、每张卡起一个 agent、验收提交、记账——然后退出。**
+
+它自己不持有任何状态：卡片在 [hive-tasks](https://github.com/d86e/hive-tasks)，租约和看板在 [hive-consensus](https://github.com/d86e/hive-consensus)，合并正确性在 [merge-on-commit](https://github.com/d86e/merge-on-commit)。runner 只是那个循环。
+
+> 约 400 行 · 零依赖 · git >= 2.40
+
+## 一轮做什么
+
+```
+1. triage    moc status --json -> 认领 conflict/<id> -> 先解冲突
+2. 取卡      hive-tasks ready --limit <空位>
+3. 认领      hive-tasks claim（卡片 CAS + 路径租约）
+4. 渲染      角色提示 + goal + scope + recall + 上次失败
+5. 起进程    dsh headless "<prompt>"（或 claude -p，或 --exec 脚本）
+6. 心跳      每 60% TTL 续卡片和租约
+7. 验收      退出码 0 -> HEAD 前进 -> 在 HEAD 快照上跑 acceptance
+8. 记账      done（带 resultCommit）或 fail（带 stderr 摘要）
+9. 清理      清定时器、杀进程组、释放剩余租约
+```
+
+## 安装
+
+```bash
+npx hive-runner --help
+# 或从源码
+node /path/to/hive-runner/bin/hive-run.js --once --agent worker-1
+```
+
+## 60 秒体验
+
+```bash
+hive-tasks add --title "auth 改成对象入参" --scope src/auth.ts --acceptance "npm test -- auth"
+
+hive-run --once --agent worker-1 --adapter claude
+# [done] auth-takes-an-object-dea2
+
+hive-tasks show auth-takes-an-object-dea2
+#   state: done   verdict: pass   resultCommit: 4a1f2c9
+```
+
+## 参数
+
+| 参数 | 含义 |
+| --- | --- |
+| --once / --watch | 跑一轮（默认）或带退避循环 |
+| --concurrency N | 同时最多跑几个 agent（默认 3） |
+| --max-tasks N | 一轮最多处理几张卡 |
+| --role R | 只领这个角色的卡 |
+| --timeout 15m | 单个 agent 的硬上限，超时杀整个进程组 |
+| --ttl 5m | 认领与租约时长，按 60% 续 |
+| --adapter dsh\|claude\|codex | 怎么起 agent |
+| --exec PATH | 用任意可执行文件，prompt 作为唯一参数 |
+| --shadow | agent 写临时目录，runner 用 moc 提交 |
+| --in-place | 验收在当前工作区跑，而不是 HEAD 快照 |
+| --no-triage | 跳过冲突处理 |
+| --dry-run | 只渲染 prompt，不认领 |
+
+## 为什么不用 worktree
+
+worktree 解决的是**合并正确性**，那是 merge-on-commit 的活。runner 坚持一份 checkout：租约挡住两个人碰同一个文件，真撞上了 moc 会合，验收跑在 HEAD 快照上（git archive + node_modules 软链，约 50ms），所以测试永远看不到别人写了一半的代码。
+
+## 谁提交
+
+**agent 提交。** runner 从不写代码、从不合并；它只检查 HEAD 有没有前进、验收过不过。退出但没有提交 = 失败，这比任何"自称完成"都硬。
+
+影子模式是唯一例外：agent 写临时目录，runner 是唯一提交者（走 moc commit --set）。
+
+## 限制
+
+- 不是调度器也不是守护进程：用 cron、CI 或终端触发。
+- 单 checkout：需要隔离的重测试仍应开 worktree。
+- 身份由你给：--agent 或 HIVE_AGENT。
+- 租约是礼貌：runner 会续约，但挡不住绕过协议的写者。
+
+## 设计
+
+- [SPEC.md](SPEC.md)：一轮的契约、退出码、环境变量。
+
+## 许可
+
+MIT

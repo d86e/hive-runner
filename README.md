@@ -1,0 +1,95 @@
+# hive-runner
+
+**English** · [简体中文](README.zh-CN.md)
+
+[![CI](https://github.com/d86e/hive-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/d86e/hive-runner/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**A swarm needs one thing the other pieces do not provide: somebody to start the agents. hive-run takes one round — triage conflicts, take the next cards, spawn one agent per card, verify the commit, record the result — and exits.**
+
+It owns no state. Cards live in [hive-tasks](https://github.com/d86e/hive-tasks), leases and the board in [hive-consensus](https://github.com/d86e/hive-consensus), merge correctness in [merge-on-commit](https://github.com/d86e/merge-on-commit). The runner is only the loop.
+
+> ~400 lines, zero dependencies, git >= 2.40
+
+## One round
+
+```
+1. triage    moc status --json -> claim conflict/<id> -> resolve it first
+2. take      hive-tasks ready --limit <free slots>
+3. claim     hive-tasks claim (card CAS + path leases)
+4. render    role prompt + goal + scope + recall + previous failure
+5. spawn     dsh headless "<prompt>" (or claude -p, or --exec <script>)
+6. heartbeat renew the card and the leases every 60% of the TTL
+7. verify    exit 0 -> HEAD moved -> acceptance on a HEAD snapshot
+8. record    done (with resultCommit) or fail (with the stderr tail)
+9. cleanup   clear the timer, kill the process group, release what is left
+```
+
+## Install
+
+```bash
+npx hive-runner --help
+# or from source
+node /path/to/hive-runner/bin/hive-run.js --once --agent worker-1
+```
+
+## 60-second demo
+
+```bash
+# a repository with hive-tasks installed and one card
+hive-tasks add --title "auth takes an object" --scope src/auth.ts --acceptance "npm test -- auth"
+
+hive-run --once --agent worker-1 --adapter claude
+# [done] auth-takes-an-object-dea2
+
+hive-tasks show auth-takes-an-object-dea2
+#   state: done   verdict: pass   resultCommit: 4a1f2c9
+```
+
+## Options
+
+| Flag | Meaning |
+| --- | --- |
+| --once / --watch | one round (default) or loop with backoff |
+| --concurrency N | how many agents may run at once (default 3) |
+| --max-tasks N | stop after N cards in a round |
+| --role R | only take cards with this role |
+| --timeout 15m | hard limit per agent; the whole process group is killed |
+| --ttl 5m | claim and lease time, renewed at 60% |
+| --adapter dsh\|claude\|codex | how to start an agent |
+| --exec PATH | run any executable with the prompt as its only argument |
+| --shadow | agents write to a temp directory; the runner commits with moc |
+| --in-place | run acceptance in the working tree instead of a HEAD snapshot |
+| --no-triage | skip conflict resolution |
+| --dry-run | render the prompts and claim nothing |
+
+## Why it does not use worktrees
+
+Worktrees solve merge correctness, and that is already merge-on-commit's job. The runner
+keeps one checkout: leases keep two agents out of the same file, moc merges when they
+meet anyway, and acceptance runs on a snapshot of HEAD (git archive + a node_modules
+symlink, about 50 ms) so a test never sees another agent's half-finished edit.
+
+## Who commits
+
+The agent. The runner never writes code and never merges; it checks that HEAD moved and
+that acceptance passes. An exit with no commit is a failure, which is stronger than any
+self-reported completion.
+
+Shadow mode is the one exception: the agent writes to a temp directory and the runner is
+the only committer, through moc commit --set.
+
+## Limits
+
+- Not a scheduler and not a daemon: run it from cron, CI, or a terminal.
+- One checkout: heavy test suites that need isolation still want a worktree.
+- The agent identity is whatever you pass: --agent, or HIVE_AGENT.
+- Leases are advisory; the runner renews them but cannot stop a rogue writer.
+
+## Design
+
+- [SPEC.md](SPEC.md): the round contract, exit codes, environment variables.
+
+## License
+
+MIT
