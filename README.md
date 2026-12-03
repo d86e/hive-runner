@@ -5,9 +5,9 @@
 [![CI](https://github.com/d86e/hive-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/d86e/hive-runner/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A swarm needs one thing the other pieces do not provide: somebody to start the agents. hive-run takes one round — triage conflicts, take the next cards, spawn one agent per card, verify the commit, record the result — and exits.**
+**Somebody has to start the agents. hive-run takes one round — triage conflicts, take the next cards, spawn one agent per card, verify the commit, record the result — and exits.**
 
-It owns no state. Cards live in [hive-tasks](https://github.com/d86e/hive-tasks), leases and the board in [hive-consensus](https://github.com/d86e/hive-consensus), merge correctness in [merge-on-commit](https://github.com/d86e/merge-on-commit). The runner is only the loop.
+It keeps no state of its own. A board of cards, a lease on the paths, and a merge-safe commit hook are separate concerns with plain CLI and JSON contracts; hive-run talks to whichever ones you run (the three below are the ones it was built with), and exits when the round is over.
 
 > ~400 lines, zero dependencies, git >= 2.40
 
@@ -85,6 +85,21 @@ the only committer, through moc commit --set.
 - One checkout: heavy test suites that need isolation still want a worktree.
 - The agent identity is whatever you pass: --agent, or HIVE_AGENT.
 - Leases are advisory; the runner renews them but cannot stop a rogue writer.
+
+## Works with
+
+hive-run shells out to three CLIs. Nothing else is required, and any tool that speaks the
+same commands can replace one:
+
+| CLI | Commands used |
+| --- | --- |
+| a task board ([hive-tasks](https://github.com/d86e/hive-tasks)) | ready, claim, show, renew, done, fail |
+| a coordination layer ([hive-consensus](https://github.com/d86e/hive-consensus)) | claim, release, renew, recall |
+| a commit hook ([merge-on-commit](https://github.com/d86e/merge-on-commit)) | status, commit (shadow mode only) |
+
+Each one is optional in the sense that the runner degrades: without a board there is
+nothing to take, without a coordination layer there are no leases to renew, without the
+commit hook triage is skipped.
 
 ## Design
 

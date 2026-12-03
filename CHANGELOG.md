@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1] - 2026-12-03
+
+### Changed
+
+- README rewritten to describe hive-runner as a standalone tool. Removed the framing that
+  presented it as the missing piece of a swarm; the sibling CLIs are listed as
+  integrations, each replaceable by anything that speaks the same commands.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

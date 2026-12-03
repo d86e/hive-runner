@@ -5,9 +5,9 @@
 [![CI](https://github.com/d86e/hive-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/d86e/hive-runner/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**蜂群还缺一样东西：谁来把 agent 拉起来。hive-run 跑一轮——先解冲突、再领卡、每张卡起一个 agent、验收提交、记账——然后退出。**
+**总得有人把 agent 拉起来。hive-run 跑一轮——先解冲突、再领卡、每张卡起一个 agent、验收提交、记账——然后退出。**
 
-它自己不持有任何状态：卡片在 [hive-tasks](https://github.com/d86e/hive-tasks)，租约和看板在 [hive-consensus](https://github.com/d86e/hive-consensus)，合并正确性在 [merge-on-commit](https://github.com/d86e/merge-on-commit)。runner 只是那个循环。
+它自己不持有状态。任务板、路径租约、提交合并保护是三件独立的事，各自只有 CLI 和 JSON 契约；hive-run 对接你实际运行的那几个（下面三个是它开发时用的），一轮跑完就退出。
 
 > 约 400 行 · 零依赖 · git >= 2.40
 
@@ -78,6 +78,18 @@ worktree 解决的是**合并正确性**，那是 merge-on-commit 的活。runne
 - 单 checkout：需要隔离的重测试仍应开 worktree。
 - 身份由你给：--agent 或 HIVE_AGENT。
 - 租约是礼貌：runner 会续约，但挡不住绕过协议的写者。
+
+## 和谁配合
+
+hive-run 只调用三个 CLI。没有别的要求，只要命令对上，任何实现都能替换其中一个：
+
+| CLI | 用到的命令 |
+| --- | --- |
+| 任务板（[hive-tasks](https://github.com/d86e/hive-tasks)） | ready、claim、show、renew、done、fail |
+| 协调层（[hive-consensus](https://github.com/d86e/hive-consensus)） | claim、release、renew、recall |
+| 提交钩子（[merge-on-commit](https://github.com/d86e/merge-on-commit)） | status、commit（仅影子模式） |
+
+三者在“缺了会退化”的意义上都是可选的：没有任务板就没有卡可领，没有协调层就没有租约要续，没有提交钩子就跳过冲突处理。
 
 ## 设计
 
