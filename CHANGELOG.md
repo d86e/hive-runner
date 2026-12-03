@@ -13,6 +13,10 @@
 - The attempt-limit scenario now asserts a failed card with the reason "attempt limit
   reached" instead of a blocked card with "re-slice".
 
+### Published
+
+- npm: `hive-runner@1.4.0` on 2026-12-04.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added
