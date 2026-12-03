@@ -25,7 +25,7 @@ const USAGE = [
   "",
   "  --roles         role -> adapter/model/prompt map (default .hive/roles.yaml)",
   "  --budget        token budget for the round; stop taking cards when reached",
-  "  --max-attempts  block a card instead of failing it once attempt reaches this",
+  "  --max-attempts  fail a card once attempt reaches this many tries",
   "  --once          one round and exit (default)",
   "  --watch         keep taking rounds; back off when nothing is ready",
   "  --concurrency   how many agents may run at once (default 3)",
@@ -237,8 +237,7 @@ async function workOne(task, options, repoPath, agent, roles, budgetState) {
     if (state === "done") {
       recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["done", card.id, "--sha", head, "--verdict", "pass"], { cwd: repoPath });
     } else if (options.maxAttempts > 0 && (card.attempt || 0) >= options.maxAttempts) {
-      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["block", card.id, "--reason", "re-slice: " + tail(reason || "repeated failure")], { cwd: repoPath });
-      state = "blocked";
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["fail", card.id, "--reason", "attempt limit reached"], { cwd: repoPath });
     } else {
       recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["fail", card.id, "--reason", tail(reason || "unknown")], { cwd: repoPath });
     }
@@ -380,7 +379,7 @@ export async function main(argv) {
     const failed = results.some((item) => item.state === "failed");
     if (!options.watch) process.exit(failed ? 1 : 0);
 
-    const worked = results.some((item) => item.state === "done" || item.state === "failed" || item.state === "blocked");
+    const worked = results.some((item) => item.state === "done" || item.state === "failed");
     if (!worked) {
       await new Promise((resolve) => setTimeout(resolve, backoff));
       backoff = Math.min(backoff * 2, 5000);

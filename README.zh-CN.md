@@ -70,7 +70,7 @@ hive-tasks show auth-takes-an-object-dea2
 | --dry-run | 只渲染 prompt，不认领 |
 | --roles .hive/roles.yaml | 角色 → 适配器/模型/契约文件 |
 | --budget 200k | 本轮用掉这么多 token 后不再领新卡 |
-| --max-attempts 2 | 达到尝试上限时把卡 block，而不是继续 fail |
+| --max-attempts 2 | 达到尝试上限时以 "attempt limit reached" 为理由 fail 该卡 |
 | stats [--since 24h] | 聚合事件日志 |
 | plan --goal "..." [--apply] | 起蜂皇、校验 plan.json、创建卡片 |
 
@@ -96,7 +96,8 @@ tester: { model: deepseek-flash }
 ```
 
 契约文件会被插到 prompt 开头。--budget 在本轮累计 token 达到上限后停止领卡；
---max-attempts 把反复失败的卡变成 blocked（理由写 "re-slice"），队列因此不会一直重试同一个错误。
+--max-attempts 会在尝试次数达到上限时改用 "attempt limit reached" 作为失败理由，
+让操作者看到终态失败，而不是一直重试同一个错误。
 
 蜂皇是角色不是服务：hive-run plan --goal "..." 起一个 planner 写 plan.json，
 runner 校验它（每张卡必须有验收命令、不超过 --max-cards）后才创建。不加 --apply 只打印。

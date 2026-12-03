@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0] - 2026-12-04
+
+### Changed
+
+- **--max-attempts** records `hive-tasks fail --reason "attempt limit reached"` when a
+  card reaches the attempt limit. hive-tasks 1.6.0 has no blocked state, so a card that
+  keeps failing stays failed with a terminal reason instead of moving to a separate state.
+
+### Tests
+
+- The attempt-limit scenario now asserts a failed card with the reason "attempt limit
+  reached" instead of a blocked card with "re-slice".
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

@@ -74,7 +74,7 @@ hive-tasks show auth-takes-an-object-dea2
 | --dry-run | render the prompts and claim nothing |
 | --roles .hive/roles.yaml | role -> adapter/model/prompt map |
 | --budget 200k | stop taking cards when the round has spent this many tokens |
-| --max-attempts 2 | block the card instead of failing it once attempt reaches this |
+| --max-attempts 2 | fail the card with the reason "attempt limit reached" once attempt reaches this |
 | stats [--since 24h] | aggregate the event log |
 | plan --goal "..." [--apply] | run the queen, validate plan.json, create the cards |
 
@@ -106,8 +106,9 @@ tester: { model: deepseek-flash }
 ```
 
 The contract file is injected at the top of the prompt. --budget stops the round once the
-agents have reported that many tokens; --max-attempts turns a card that keeps failing into
-a blocked card with the reason "re-slice", so the queue stops retrying the same mistake.
+agents have reported that many tokens; --max-attempts stops a card that keeps failing:
+once attempt reaches the limit the runner records fail with the reason "attempt limit
+reached" instead of the agent's own reason, so the operator sees a terminal failure.
 
 The queen is a role, not a service: hive-run plan --goal "..." spawns one planner that
 writes plan.json, and the runner validates it (every card needs an acceptance command, at

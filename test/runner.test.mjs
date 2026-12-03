@@ -113,7 +113,7 @@ testWithClis("the token budget stops the round", () => {
   assert.equal(states.filter((state) => state === "pending").length, 1);
 });
 
-testWithClis("a card at the attempt limit is blocked instead of failed", () => {
+testWithClis("a card at the attempt limit is failed with a terminal reason", () => {
   const { dir, env } = makeRepo();
   const id = addTask(dir, ["--title", "stuck"], env);
   run(dir, env, [], { FAKE_MODE: "fail" });
@@ -122,8 +122,8 @@ testWithClis("a card at the attempt limit is blocked instead of failed", () => {
   tasks(dir, ["retry", id], env);
   run(dir, env, ["--max-attempts", "2"], { FAKE_MODE: "fail" });
   const card = listTasks(dir, env).find((entry) => entry.id === id);
-  assert.equal(card.state, "blocked");
-  assert.match(card.reason, /re-slice/);
+  assert.equal(card.state, "failed");
+  assert.equal(card.reason, "attempt limit reached");
 });
 
 testWithClis("stats summarise the event log", () => {
