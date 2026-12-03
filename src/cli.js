@@ -35,6 +35,10 @@ const USAGE = [
   "",
   "ENVIRONMENT",
   "  HIVE_AGENT, HIVE_TASKS_BIN, HIVE_BIN, MOC_BIN, HIVE_MODEL",
+  "  The three Hive CLIs default to their PATH names; a name missing from PATH is",
+  "  retried through npx (-y -p hive-tasks / -p hive-consensus / -p merge-on-commit).",
+  "  The dsh/claude/codex adapters default to PATH, then npx (@deepseek-ai/dsh,",
+  "  @anthropic-ai/claude-code, @openai/codex); --exec never guesses a package."
 ].join("\n");
 
 function fail(message, code = 1) {
@@ -133,7 +137,7 @@ function appendEvent(repoPath, event) {
 function recallFor(repoPath, task) {
   const first = (task.scope || []).find((entry) => !entry.startsWith("resource:"));
   if (!first) return [];
-  const result = run(exe("hive", "HIVE_BIN"), ["recall", first, "--json"], { cwd: repoPath });
+  const result = run(exe("hive", "HIVE_BIN", ["hive-consensus"]), ["recall", first, "--json"], { cwd: repoPath });
   if (result.code !== 0) return [];
   try { return JSON.parse(result.stdout || "[]").map((item) => item.text).filter(Boolean); } catch { return []; }
 }
@@ -142,8 +146,8 @@ function startHeartbeat(task, options, repoPath) {
   const interval = Math.max(1000, Math.round(options.ttlMs * 0.6));
   const ttl = Math.round(options.ttlMs / 1000) + "s";
   const timer = setInterval(() => {
-    run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["renew", task.id, "--agent", options.agent, "--ttl", ttl], { cwd: repoPath });
-    if (task.scope && task.scope.length > 0) run(exe("hive", "HIVE_BIN"), ["renew", ...task.scope, "--ttl", ttl], { cwd: repoPath });
+    run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["renew", task.id, "--agent", options.agent, "--ttl", ttl], { cwd: repoPath });
+    if (task.scope && task.scope.length > 0) run(exe("hive", "HIVE_BIN", ["hive-consensus"]), ["renew", ...task.scope, "--ttl", ttl], { cwd: repoPath });
   }, interval);
   timer.unref();
   return timer;
@@ -163,7 +167,7 @@ function collectShadowFiles(dir) {
 }
 
 async function triage(options, repoPath, agent) {
-  const status = run(exe("moc", "MOC_BIN"), ["status", "--json"], { cwd: repoPath });
+  const status = run(exe("moc", "MOC_BIN", ["merge-on-commit"]), ["status", "--json"], { cwd: repoPath });
   if (status.code !== 0) return null;
   let conflicts = [];
   try { conflicts = JSON.parse(status.stdout || "[]"); } catch { return null; }
@@ -172,7 +176,7 @@ async function triage(options, repoPath, agent) {
 
   const conflict = open[0];
   const key = "conflict/" + conflict.id;
-  const claim = run(exe("hive", "HIVE_BIN"), ["claim", key, "--agent", agent, "--ttl", Math.round(options.ttlMs / 1000) + "s"], { cwd: repoPath });
+  const claim = run(exe("hive", "HIVE_BIN", ["hive-consensus"]), ["claim", key, "--agent", agent, "--ttl", Math.round(options.ttlMs / 1000) + "s"], { cwd: repoPath });
   if (claim.code !== 0) return { id: conflict.id, skipped: true };
 
   const prompt = renderConflictPrompt({ id: conflict.id, paths: conflict.paths, agent });
@@ -187,17 +191,17 @@ async function triage(options, repoPath, agent) {
     env: { HIVE_AGENT: agent },
     timeoutMs: options.timeoutMs,
   });
-  run(exe("hive", "HIVE_BIN"), ["release", key], { cwd: repoPath });
+  run(exe("hive", "HIVE_BIN", ["hive-consensus"]), ["release", key], { cwd: repoPath });
   appendEvent(repoPath, { actor: agent, kind: "triage", conflict: conflict.id, exit: result.code, durationMs: Date.now() - started });
   return { id: conflict.id, code: result.code, timedOut: result.timedOut };
 }
 
 async function workOne(task, options, repoPath, agent, roles, budgetState) {
   const started = Date.now();
-  const claim = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["claim", task.id, "--agent", agent, "--ttl", Math.round(options.ttlMs / 1000) + "s"], { cwd: repoPath });
+  const claim = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["claim", task.id, "--agent", agent, "--ttl", Math.round(options.ttlMs / 1000) + "s"], { cwd: repoPath });
   if (claim.code !== 0) return { id: task.id, state: "skipped", reason: tail(claim.stderr) };
 
-  const detail = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["show", task.id, "--json"], { cwd: repoPath });
+  const detail = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["show", task.id, "--json"], { cwd: repoPath });
   let card = task;
   try { card = JSON.parse(detail.stdout || "null") || task; } catch { /* use the ready snapshot */ }
 
@@ -231,12 +235,12 @@ async function workOne(task, options, repoPath, agent, roles, budgetState) {
     const head = headSha({ top: repoPath }) || "";
     let recorded;
     if (state === "done") {
-      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["done", card.id, "--sha", head, "--verdict", "pass"], { cwd: repoPath });
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["done", card.id, "--sha", head, "--verdict", "pass"], { cwd: repoPath });
     } else if (options.maxAttempts > 0 && (card.attempt || 0) >= options.maxAttempts) {
-      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["block", card.id, "--reason", "re-slice: " + tail(reason || "repeated failure")], { cwd: repoPath });
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["block", card.id, "--reason", "re-slice: " + tail(reason || "repeated failure")], { cwd: repoPath });
       state = "blocked";
     } else {
-      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["fail", card.id, "--reason", tail(reason || "unknown")], { cwd: repoPath });
+      recorded = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["fail", card.id, "--reason", tail(reason || "unknown")], { cwd: repoPath });
     }
     if (shadowDir) fs.rmSync(shadowDir, { recursive: true, force: true });
     appendEvent(repoPath, { actor: agent, kind: "task_run", task: card.id, role: card.role, exit: result.code, durationMs: Date.now() - started, state, tokens });
@@ -251,7 +255,7 @@ async function workOne(task, options, repoPath, agent, roles, budgetState) {
     if (files.length > 0) {
       const args = ["commit", "-m", "task " + card.id + ": " + card.title];
       for (const file of files) args.push("--set", path.relative(shadowDir, file).split(path.sep).join("/") + "=" + file);
-      const committed = run(exe("moc", "MOC_BIN"), args, { cwd: repoPath });
+      const committed = run(exe("moc", "MOC_BIN", ["merge-on-commit"]), args, { cwd: repoPath });
       if (committed.code !== 0) return finish("failed", "moc commit failed: " + tail(committed.stderr));
     }
   }
@@ -270,7 +274,7 @@ async function workOne(task, options, repoPath, agent, roles, budgetState) {
 }
 
 function listCards(repoPath) {
-  const result = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["list", "--json"], { cwd: repoPath });
+  const result = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["list", "--json"], { cwd: repoPath });
   if (result.code !== 0) return [];
   try { return JSON.parse(result.stdout || "[]"); } catch { return []; }
 }
@@ -282,7 +286,7 @@ async function round(options, repoPath, agent, roles, budgetState) {
     if (triaged) results.push({ id: "conflict:" + triaged.id, state: triaged.skipped ? "skipped" : triaged.dryRun ? "dry-run" : triaged.code === 0 ? "done" : "failed" });
   }
 
-  const ready = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["ready", "--json", "--limit", String(Math.max(options.concurrency * 2, 4))], { cwd: repoPath });
+  const ready = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["ready", "--json", "--limit", String(Math.max(options.concurrency * 2, 4))], { cwd: repoPath });
   if (ready.code !== 0) fail("hive-tasks ready failed: " + tail(ready.stderr));
 
   let tasks = [];
@@ -348,7 +352,7 @@ async function commandPlan(options, repoPath, agent, roles) {
     return;
   }
 
-  const created = run(exe("hive-tasks", "HIVE_TASKS_BIN"), ["plan", "--file", planFile], { cwd: repoPath });
+  const created = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["plan", "--file", planFile], { cwd: repoPath });
   if (created.code !== 0) fail("hive-tasks plan failed: " + tail(created.stderr));
   process.stdout.write(created.stdout);
 }

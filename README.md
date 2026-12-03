@@ -29,9 +29,19 @@ It keeps no state of its own. A board of cards, a lease on the paths, and a merg
 
 ```bash
 npx hive-runner --help
-# or from source
-node /path/to/hive-runner/bin/hive-run.js --once --agent worker-1
+# or from a checkout (no build step)
+node bin/hive-run.js --once --agent worker-1
 ```
+
+No absolute binary paths are required. The runner looks each Hive CLI up on `PATH`
+by name and retries a missing one through `npx` from its published package
+(`hive-tasks`, `hive-consensus`, `merge-on-commit`); the agent comes from
+`--adapter dsh|claude|codex` (PATH, then `npx @deepseek-ai/dsh`,
+`@anthropic-ai/claude-code`, `@openai/codex`) or from `--exec`. Set
+`HIVE_TASKS_BIN` / `HIVE_BIN` / `MOC_BIN` only to pin a specific checkout; an
+explicit path is used as given and never replaced. The first `npx` fallback needs
+network access to populate the cache — install the CLIs globally on an offline
+machine.
 
 ## 60-second demo
 
@@ -56,8 +66,8 @@ hive-tasks show auth-takes-an-object-dea2
 | --role R | only take cards with this role |
 | --timeout 15m | hard limit per agent; the whole process group is killed |
 | --ttl 5m | claim and lease time, renewed at 60% |
-| --adapter dsh\|claude\|codex | how to start an agent |
-| --exec PATH | run any executable with the prompt as its only argument |
+| --adapter dsh\|claude\|codex | how to start an agent; PATH name first, then the adapter's npm package through `npx` |
+| --exec PATH | run any executable with the prompt as its only argument; a PATH name or an absolute path, never replaced by npx |
 | --shadow | agents write to a temp directory; the runner commits with moc |
 | --in-place | run acceptance in the working tree instead of a HEAD snapshot |
 | --no-triage | skip conflict resolution |
@@ -126,6 +136,11 @@ same commands can replace one:
 | a task board ([hive-tasks](https://github.com/d86e/hive-tasks)) | ready, claim, show, renew, done, fail |
 | a coordination layer ([hive-consensus](https://github.com/d86e/hive-consensus)) | claim, release, renew, recall |
 | a commit hook ([merge-on-commit](https://github.com/d86e/merge-on-commit)) | status, commit (shadow mode only) |
+
+Each CLI is resolved as: its `HIVE_*_BIN` override, then its name on PATH, then
+`npx -y -p <package> <name>`. The fallback means `npx hive-runner --once` works on a
+machine where the Hive CLIs were never installed globally, at the cost of a one-time
+npx download per missing CLI.
 
 Each one is optional in the sense that the runner degrades: without a board there is
 nothing to take, without a coordination layer there are no leases to renew, without the

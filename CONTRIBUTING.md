@@ -16,8 +16,16 @@ cd hive-runner
 npm test
 ~~~
 
-The tests use the sibling checkouts under ~/Codes (hive-tasks, hive-consensus,
-merge-on-commit) through wrapper scripts. Point test/helpers.mjs at your own paths.
+The tests drive the real sibling CLIs (hive-tasks, hive-consensus, merge-on-commit)
+through wrapper scripts. They are found in this order, with no absolute path baked in:
+
+1. `HIVE_RUNNER_TASKS_BIN`, `HIVE_RUNNER_HIVE_BIN`, `HIVE_RUNNER_MOC_BIN`;
+2. a sibling checkout next to this repository (`../hive-tasks/bin/hive-tasks.js`, ...);
+3. the command on `PATH`.
+
+When one is missing the suite skips those tests with the prerequisite list instead of
+failing; `npm test` stays green on a clean machine. CI clones the three repositories and
+sets the three variables.
 
 ## Releasing
 

@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [20, 22, 24]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,13 +28,9 @@ jobs:
           git clone --depth 1 https://github.com/d86e/hive-tasks "$RUNNER_TEMP/hive-tasks"
           git clone --depth 1 https://github.com/d86e/hive-consensus "$RUNNER_TEMP/hive-consensus"
           git clone --depth 1 https://github.com/d86e/merge-on-commit "$RUNNER_TEMP/merge-on-commit"
-      - name: Point the tests at them
-        run: |
-          set -euo pipefail
-          sed -i.bak \
-            -e "s#/Users/admin/Codes/hive-tasks#${{ runner.temp }}/hive-tasks#" \
-            -e "s#/Users/admin/Codes/hive-consensus#${{ runner.temp }}/hive-consensus#" \
-            -e "s#/Users/admin/Codes/merge-on-commit#${{ runner.temp }}/merge-on-commit#" \
-            test/helpers.mjs
       - name: Unit tests
+        env:
+          HIVE_RUNNER_TASKS_BIN: ${{ runner.temp }}/hive-tasks/bin/hive-tasks.js
+          HIVE_RUNNER_HIVE_BIN: ${{ runner.temp }}/hive-consensus/bin/hive.js
+          HIVE_RUNNER_MOC_BIN: ${{ runner.temp }}/merge-on-commit/bin/moc.js
         run: npm test

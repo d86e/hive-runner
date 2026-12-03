@@ -1,20 +1,77 @@
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 /** Running children, so a signal to the runner can clean up whole process groups. */
 const children = new Set();
+
+const NPX = process.platform === "win32" ? "npx.cmd" : "npx";
 
 export function shQuote(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
-/** Executable for a CLI: env override, else the name on PATH. Never a shell string. */
-export function exe(name, envVar) {
-  return process.env[envVar] || name;
+/** True for a command name the shell would resolve through PATH (no separator). */
+function isBareName(name) {
+  return !name.includes("/") && !name.includes("\\");
+}
+
+/** The executable's absolute path when it is on PATH, else null. */
+export function onPath(name) {
+  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, name);
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // not this directory
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve one program to a spawn spec: { file, args }.
+ * - an explicit path (or a name containing a separator) is used as-is;
+ * - a bare name is looked up on PATH;
+ * - a bare name missing from PATH gets `npx -y -p <packages> <name>` when the
+ *   caller knows which npm package publishes it (our own Hive CLIs/adapters);
+ * - otherwise it is marked `missing` so the caller can report a clear error.
+ * @param {string} name command name or path.
+ * @param {string[]} [packages] npm packages that publish the command.
+ * @returns {{ file: string, args: string[], viaNpx?: boolean, missing?: boolean }}
+ */
+export function resolveProgram(name, packages = []) {
+  const text = String(name);
+  if (!isBareName(text)) return { file: text, args: [] };
+  const hit = onPath(text);
+  if (hit !== null) return { file: hit, args: [] };
+  if (packages.length > 0) {
+    const prefix = ["-y"];
+    for (const pkg of packages) prefix.push("-p", pkg);
+    prefix.push(text);
+    return { file: NPX, args: prefix, viaNpx: true, hint: "no npx on PATH; install Node.js/npm or the CLI itself" };
+  }
+  return { file: text, args: [], missing: true };
+}
+
+/**
+ * Executable for a Hive CLI: the HIVE_*_BIN env override (used as given), else a
+ * PATH lookup of the name, else the published package through npx.
+ */
+export function exe(name, envVar, packages = []) {
+  const override = process.env[envVar];
+  if (typeof override === "string" && override.trim() !== "") return { file: override.trim(), args: [] };
+  return resolveProgram(name, packages);
 }
 
 /** Run a program with an argument array (no shell, no quoting). */
-export function run(file, args = [], { cwd, env, timeoutMs = 120000, input } = {}) {
-  const result = spawnSync(file, args, {
+export function run(program, args = [], { cwd, env, timeoutMs = 120000, input } = {}) {
+  const spec = typeof program === "string" ? { file: program, args: [] } : program;
+  const fullArgs = [...(spec.args || []), ...args];
+  const result = spawnSync(spec.file, fullArgs, {
     cwd,
     env: env ? { ...process.env, ...env } : process.env,
     encoding: "utf8",
@@ -23,10 +80,15 @@ export function run(file, args = [], { cwd, env, timeoutMs = 120000, input } = {
     maxBuffer: 32 * 1024 * 1024,
   });
   const timedOut = result.error && result.error.code === "ETIMEDOUT";
+  let stderr = result.stderr || "";
+  if (result.error) {
+    stderr = String(result.error.message || result.error);
+    if (result.error.code === "ENOENT" && spec.hint) stderr += " (" + spec.hint + ")";
+  }
   return {
     code: timedOut ? 124 : result.status,
     stdout: result.stdout || "",
-    stderr: result.stderr || (result.error ? String(result.error.message || result.error) : ""),
+    stderr,
     timedOut: Boolean(timedOut),
   };
 }

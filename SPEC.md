@@ -81,9 +81,9 @@ them with moc commit --set, then verification continues as above.
 | Variable | Used for |
 | --- | --- |
 | HIVE_AGENT | identity when --agent is absent |
-| HIVE_TASKS_BIN | hive-tasks executable (default: hive-tasks) |
-| HIVE_BIN | hive executable (default: hive) |
-| MOC_BIN | moc executable (default: moc) |
+| HIVE_TASKS_BIN | hive-tasks executable (default: the PATH name `hive-tasks`, then `npx -y -p hive-tasks hive-tasks`) |
+| HIVE_BIN | hive executable (default: the PATH name `hive`, then `npx -y -p hive-consensus hive`) |
+| MOC_BIN | moc executable (default: the PATH name `moc`, then `npx -y -p merge-on-commit moc`) |
 | HIVE_SHADOW_DIR | set for the agent in shadow mode |
 | FAKE_MODE | test fixture only |
 

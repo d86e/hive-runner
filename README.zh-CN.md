@@ -29,9 +29,16 @@
 
 ```bash
 npx hive-runner --help
-# 或从源码
-node /path/to/hive-runner/bin/hive-run.js --once --agent worker-1
+# 或从 checkout 直接跑（无需构建）
+node bin/hive-run.js --once --agent worker-1
 ```
+
+不需要填绝对二进制路径。runner 按 PATH 名查找三个 Hive CLI，找不到时自动用 `npx`
+从已发布包重试（`hive-tasks`、`hive-consensus`、`merge-on-commit`）；agent 由
+`--adapter dsh|claude|codex` 决定（PATH，其次 `npx @deepseek-ai/dsh`、
+`@anthropic-ai/claude-code`、`@openai/codex`）或由 `--exec` 指定。只有需要固定某个
+checkout 时才设 `HIVE_TASKS_BIN` / `HIVE_BIN` / `MOC_BIN`；显式路径按原样使用，不会被 npx 替换。
+首次 npx 回退需要联网填充缓存——离线机器请全局安装这些 CLI。
 
 ## 60 秒体验
 
@@ -55,8 +62,8 @@ hive-tasks show auth-takes-an-object-dea2
 | --role R | 只领这个角色的卡 |
 | --timeout 15m | 单个 agent 的硬上限，超时杀整个进程组 |
 | --ttl 5m | 认领与租约时长，按 60% 续 |
-| --adapter dsh\|claude\|codex | 怎么起 agent |
-| --exec PATH | 用任意可执行文件，prompt 作为唯一参数 |
+| --adapter dsh\|claude\|codex | 怎么起 agent；先找 PATH 名，再用对应 npm 包走 npx |
+| --exec PATH | 用任意可执行文件，prompt 作为唯一参数；可以是 PATH 名或绝对路径，不会被 npx 替换 |
 | --shadow | agent 写临时目录，runner 用 moc 提交 |
 | --in-place | 验收在当前工作区跑，而不是 HEAD 快照 |
 | --no-triage | 跳过冲突处理 |
@@ -118,6 +125,10 @@ hive-run 只调用三个 CLI。没有别的要求，只要命令对上，任何�
 | 提交钩子（[merge-on-commit](https://github.com/d86e/merge-on-commit)） | status、commit（仅影子模式） |
 
 三者在“缺了会退化”的意义上都是可选的：没有任务板就没有卡可领，没有协调层就没有租约要续，没有提交钩子就跳过冲突处理。
+
+每个 CLI 的解析顺序：对应的 `HIVE_*_BIN` 环境变量，其次 PATH 名，最后
+`npx -y -p <包> <命令>`。有了这个回退，即使三个 Hive CLI 从未全局安装，
+`npx hive-runner --once` 也能跑起来，代价是每个缺失的 CLI 首次要下载一次。
 
 ## 设计
 

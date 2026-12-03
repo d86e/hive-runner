@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { addTask, FAKE, git, listTasks, makeRepo, runRunner, tasks } from "./helpers.mjs";
+import { addTask, FAKE, git, listTasks, makeRepo, runRunner, SKIP_REASON, tasks } from "./helpers.mjs";
+
+/** Skip (with the prerequisite list) when the sibling CLIs are not available. */
+const testWithClis = (name, fn) => test(name, SKIP_REASON === false ? {} : { skip: SKIP_REASON }, fn);
 
 function run(dir, env, args = [], extra = {}) {
   return runRunner(dir, ["--exec", FAKE, "--agent", "runner-1", ...args], env, extra);
 }
 
-test("a committing agent finishes the card and records the commit", () => {
+testWithClis("a committing agent finishes the card and records the commit", () => {
   const { dir, env } = makeRepo();
   const id = addTask(dir, ["--title", "work", "--scope", "src/a.ts"], env);
   const result = run(dir, env);
@@ -21,7 +24,7 @@ test("a committing agent finishes the card and records the commit", () => {
   assert.equal(card.verdict, "pass");
 });
 
-test("an agent that does not commit fails the card", () => {
+testWithClis("an agent that does not commit fails the card", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "lazy"], env);
   const result = run(dir, env, [], { FAKE_MODE: "nocommit" });
@@ -30,7 +33,7 @@ test("an agent that does not commit fails the card", () => {
   assert.equal(listTasks(dir, env)[0].state, "failed");
 });
 
-test("a non-zero exit fails the card with a reason", () => {
+testWithClis("a non-zero exit fails the card with a reason", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "boom"], env);
   const result = run(dir, env, [], { FAKE_MODE: "fail" });
@@ -40,7 +43,7 @@ test("a non-zero exit fails the card with a reason", () => {
   assert.match(card.reason, /agent exited 3/);
 });
 
-test("the timeout kills the agent and fails the card", () => {
+testWithClis("the timeout kills the agent and fails the card", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "slow"], env);
   const started = Date.now();
@@ -50,7 +53,7 @@ test("the timeout kills the agent and fails the card", () => {
   assert.match(listTasks(dir, env)[0].reason, /timeout/);
 });
 
-test("a failing acceptance command fails the card", () => {
+testWithClis("a failing acceptance command fails the card", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "weak", "--acceptance", "false"], env);
   const result = run(dir, env);
@@ -59,7 +62,7 @@ test("a failing acceptance command fails the card", () => {
   assert.equal(listTasks(dir, env)[0].state, "failed");
 });
 
-test("two cards run concurrently", () => {
+testWithClis("two cards run concurrently", () => {
   const { dir, env } = makeRepo();
   const one = addTask(dir, ["--title", "one", "--scope", "src/a.ts"], env);
   const two = addTask(dir, ["--title", "two"], env);
@@ -70,7 +73,7 @@ test("two cards run concurrently", () => {
   assert.equal(states.get(two), "done");
 });
 
-test("shadow mode commits the agent files through moc", () => {
+testWithClis("shadow mode commits the agent files through moc", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "shadow", "--scope", "src/a.ts"], env);
   const result = run(dir, env, ["--shadow"], { FAKE_MODE: "shadow" });
@@ -80,7 +83,7 @@ test("shadow mode commits the agent files through moc", () => {
   assert.match(git(dir, ["show", "HEAD:src/a.ts"]), /shadow work/);
 });
 
-test("roles.yaml picks the model and the role contract", () => {
+testWithClis("roles.yaml picks the model and the role contract", () => {
   const { dir, env } = makeRepo();
   fs.mkdirSync(path.join(dir, ".hive", "roles"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".hive", "roles", "coder.md"), "ROLE-MARKER: keep it small\n");
@@ -98,7 +101,7 @@ test("roles.yaml picks the model and the role contract", () => {
   assert.match(fs.readFileSync(path.join(dir, ".fake-prompt.md"), "utf8"), /ROLE-MARKER/);
 });
 
-test("the token budget stops the round", () => {
+testWithClis("the token budget stops the round", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "one"], env);
   addTask(dir, ["--title", "two"], env);
@@ -110,7 +113,7 @@ test("the token budget stops the round", () => {
   assert.equal(states.filter((state) => state === "pending").length, 1);
 });
 
-test("a card at the attempt limit is blocked instead of failed", () => {
+testWithClis("a card at the attempt limit is blocked instead of failed", () => {
   const { dir, env } = makeRepo();
   const id = addTask(dir, ["--title", "stuck"], env);
   run(dir, env, [], { FAKE_MODE: "fail" });
@@ -123,7 +126,7 @@ test("a card at the attempt limit is blocked instead of failed", () => {
   assert.match(card.reason, /re-slice/);
 });
 
-test("stats summarise the event log", () => {
+testWithClis("stats summarise the event log", () => {
   const { dir, env } = makeRepo();
   addTask(dir, ["--title", "counted"], env);
   run(dir, env);
@@ -134,7 +137,7 @@ test("stats summarise the event log", () => {
   assert.equal(summary.done, 1);
 });
 
-test("plan requires a goal", () => {
+testWithClis("plan requires a goal", () => {
   const { dir, env } = makeRepo();
   const result = runRunner(dir, ["plan", "--agent", "q"], env);
   assert.equal(result.status, 2);
