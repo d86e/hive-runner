@@ -1,6 +1,6 @@
 # hive-runner contract (draft)
 
-Status: 1.1.0.
+Status: 1.5.0.
 
 ## 1. Scope
 
@@ -87,7 +87,39 @@ them with moc commit --set, then verification continues as above.
 | HIVE_SHADOW_DIR | set for the agent in shadow mode |
 | FAKE_MODE | test fixture only |
 
-## 10. Non-goals
+## 10. Planning
+
+hive-run plan --goal "..." spawns the queen role once; the queen writes a plan file
+(default .hive/plan.json) and does not touch the repository. The plan is a non-empty JSON
+array of card objects:
+
+| Field | Meaning |
+| --- | --- |
+| key | unique id, referenced by after |
+| title | one independently verifiable operation |
+| role | coder / tester / reviewer / architect |
+| goal | what this card changes and why |
+| scope | file paths, or resource keys such as resource:port:3000 |
+| after | keys of cards that must finish first; real ordering only |
+| priority | ordering hint within the ready cards |
+| acceptance | shell command or assertion that proves this card worked; required |
+
+The runner validates the plan before creating anything: it must be a non-empty array,
+every card needs a title and a non-empty acceptance command, and — unless the limit is
+unlimited — the card count must not exceed --max-cards.
+
+--max-cards defaults to 50. --max-cards 0 means unlimited: the planner prompt states no
+fixed cap and the runner skips the length check. The plan must still be a non-empty array.
+
+The queen is prompted for fine-grained cards: one card is one independently verifiable
+operation, every card carries an executable acceptance command, each card must fit in
+under 15 minutes, implicit dependencies are written in after, and one operation must not
+be split into meaningless micro-steps.
+
+Without --apply the runner prints the validated plan; with --apply it creates the cards
+through `hive-tasks plan --file <planFile>`.
+
+## 11. Non-goals
 
 - No scheduler, no queue of its own, no daemon, no UI.
 - No branches, no worktrees, no merges.

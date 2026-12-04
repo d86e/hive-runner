@@ -72,7 +72,7 @@ hive-tasks show auth-takes-an-object-dea2
 | --budget 200k | 本轮用掉这么多 token 后不再领新卡 |
 | --max-attempts 2 | 达到尝试上限时以 "attempt limit reached" 为理由 fail 该卡 |
 | stats [--since 24h] | 聚合事件日志 |
-| plan --goal "..." [--apply] | 起蜂皇、校验 plan.json、创建卡片 |
+| plan --goal "..." [--max-cards 50] [--apply] | 起蜂皇、校验 plan.json、创建卡片（0 = 不限张数） |
 
 ## 为什么不用 worktree
 
@@ -100,11 +100,18 @@ tester: { model: deepseek-flash }
 让操作者看到终态失败，而不是一直重试同一个错误。
 
 蜂皇是角色不是服务：hive-run plan --goal "..." 起一个 planner 写 plan.json，
-runner 校验它（每张卡必须有验收命令、不超过 --max-cards）后才创建。不加 --apply 只打印。
+runner 先校验再创建（每张卡要有标题和可执行的验收命令，张数不超过 --max-cards）。
+不加 --apply 只打印计划。
+
+planner 被要求写**细粒度卡片**：一张卡 = 一个可独立验证的操作（一个函数、一个接口、
+一个页面元素、一个迁移、一个测试文件），卡越细越容易完成、越少失败。每张卡必须带
+可执行的验收命令——没有验收就没有卡；每张卡必须能在 15 分钟内做完，隐式依赖写进 after。
+宁可 60 张小卡也不要 6 张大卡，但绝不能把一个操作拆成无意义的微步骤。--max-cards
+默认 50；--max-cards 0 表示不限：prompt 不写固定上限，runner 也跳过张数校验。
 
 ```bash
-hive-run plan --goal "auth 改成对象入参" --max-cards 6 --file .hive/plan.json
-hive-run plan --goal "..." --file .hive/plan.json --apply
+hive-run plan --goal "auth 改成对象入参" --file .hive/plan.json
+hive-run plan --goal "..." --max-cards 0 --file .hive/plan.json --apply   # 不限张数
 hive-run stats --since 24h
 ```
 

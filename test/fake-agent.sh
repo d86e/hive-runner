@@ -35,6 +35,10 @@ case "$mode" in
     mkdir -p "$HIVE_SHADOW_DIR/src"
     echo "shadow work" > "$HIVE_SHADOW_DIR/src/a.ts"
     ;;
+  plan)
+    mkdir -p .hive
+    printf '%s' "$FAKE_PLAN" > .hive/plan.json
+    ;;
   *)
     echo "unknown FAKE_MODE: $mode" >&2
     exit 9

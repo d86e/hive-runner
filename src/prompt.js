@@ -77,8 +77,46 @@ export function renderConflictPrompt({ id, paths = [], agent }) {
   ].join("\n");
 }
 
+/**
+ * The rules every planner prompt shares: fine-grained cards, an executable
+ * acceptance command on every card, and the self-check before the file is written.
+ */
+function granularityRules() {
+  return [
+    "## Card granularity",
+    "One card = one independently verifiable operation or functional point: one function,",
+    "one endpoint, one page element, one migration, one test file. Finer cards complete",
+    "more often and fail less.",
+    "",
+    "Prefer 60 small cards over 6 big ones (when a limit applies, choose the finest slice",
+    "that fits). Never split one operation into meaningless micro-steps: \"open the file\",",
+    "\"save the file\", \"read the docs\" are not cards. Each card must change the repository",
+    "in a way a command can check.",
+    "",
+    "## Acceptance",
+    "Every card MUST carry an executable acceptance command or assertion in acceptance.",
+    "It is what the runner runs after the agent commits. No acceptance means no card:",
+    "the runner rejects the plan. The command has to exit 0 for exactly this operation.",
+    "",
+    "## Worked examples",
+    "Bad card: \"implement the user system\" — several operations, no single check.",
+    "Good cards:",
+    '- "user table migration + index" — scope: migrations/0007_users.sql; acceptance: "npm run migrate"',
+    '- "POST /users handler + 400 validation" — scope: src/routes/users.ts; acceptance: "npm test -- users.post"',
+    '- "UserForm submit button disabled state" — scope: src/components/UserForm.tsx; acceptance: "npm test -- UserForm"',
+    "",
+    "## Self-check before you write the file",
+    "1. Can one agent finish the card in under 15 minutes? If not, split it further.",
+    "2. Did you write every implicit dependency in after? Only real ordering; do not chain everything.",
+    "3. Can each card be verified on its own, without unrelated cards being done first?",
+  ];
+}
+
 /** Render the planner (queen) prompt: produce plan.json, nothing else. */
 export function renderPlannerPrompt({ goal, maxCards, repoTop, cards = [], planFile }) {
+  const output = Number.isFinite(maxCards)
+    ? "It must be a non-empty array of at most " + maxCards + " objects:"
+    : "It must be a non-empty array of objects, with no fixed limit on how many:";
   const lines = [
     "# Plan: " + goal,
     "",
@@ -86,18 +124,19 @@ export function renderPlannerPrompt({ goal, maxCards, repoTop, cards = [], planF
     "",
     "## Output",
     "Write JSON to: " + planFile,
-    "It must be an array of at most " + maxCards + " objects:",
+    output,
     "",
     '  { "key": "T1", "title": "...", "role": "coder|tester|reviewer|architect",',
     '    "goal": "...", "scope": ["path or resource key"], "after": ["T0"],',
     '    "priority": 0, "acceptance": "a shell command that proves it worked" }',
     "",
+    ...granularityRules(),
+    "",
     "## Rules",
-    "1. Every card needs an acceptance command. A card without one is rejected.",
-    "2. Dependencies go in after, by key. Only real ordering; do not chain everything.",
-    "3. scope entries are paths, or resource keys such as resource:port:3000.",
-    "4. Prefer few, coarse cards over many small ones.",
-    "5. Do not modify the repository, do not commit, do not run hive-tasks yourself.",
+    "1. The output is a JSON array of the objects above; key is unique.",
+    "2. scope entries are paths, or resource keys such as resource:port:3000.",
+    "3. Dependencies go in after, by key, and only for real ordering; do not chain everything.",
+    "4. Do not modify the repository, do not commit, do not run hive-tasks yourself.",
     "",
     "## Repository",
     repoTop,
@@ -110,12 +149,16 @@ export function renderPlannerPrompt({ goal, maxCards, repoTop, cards = [], planF
   return lines.join("\n");
 }
 
-/** Render the re-slice prompt: split stuck cards into smaller ones. */
+/** Render the re-slice prompt: split stuck cards into fine-grained ones. */
 export function renderReslicePrompt({ cards, maxCards, planFile }) {
+  const limit = Number.isFinite(maxCards)
+    ? "at most " + maxCards + " cards"
+    : "as many cards as the work really needs (no fixed limit)";
   const lines = [
     "# Re-slice stuck work",
     "",
-    "These cards failed repeatedly. Split them into smaller cards that can succeed.",
+    "These cards failed repeatedly. Split them into cards small enough that one agent can",
+    "finish each one and the runner can verify it.",
     "",
     "## Stuck cards",
   ];
@@ -125,9 +168,11 @@ export function renderReslicePrompt({ cards, maxCards, planFile }) {
   }
   lines.push("");
   lines.push("## Output");
-  lines.push("Write JSON to: " + planFile + " (at most " + maxCards + " cards).");
+  lines.push("Write JSON to: " + planFile + " (" + limit + ").");
   lines.push("Same shape as a plan: key, title, role, goal, scope, after, priority, acceptance.");
-  lines.push("Every card needs an acceptance command.");
-  lines.push("Do not modify the repository. The runner blocks the original cards afterwards.");
+  lines.push("");
+  lines.push(...granularityRules());
+  lines.push("");
+  lines.push("Do not modify the repository, do not commit, do not run hive-tasks. The runner blocks the original cards afterwards.");
   return lines.join("\n");
 }

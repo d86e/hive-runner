@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.5.0] - 2026-12-04
+
+### Changed
+
+- **plan --max-cards** defaults to 50 (was 8). `--max-cards 0` means unlimited: the
+  planner prompt states no fixed cap and the runner skips the card-count check, while
+  still requiring a non-empty array.
+- **Planner and re-slice prompts** are rewritten around fine-grained cards. One card is
+  one independently verifiable operation or functional point (a single function, endpoint,
+  page element, migration or test file); finer cards complete more often and fail less.
+  Every card must carry an executable acceptance command — no acceptance means no card —
+  each card must fit in under 15 minutes, implicit dependencies go in `after`, and one
+  operation must not be split into meaningless micro-steps. Worked examples show a bad
+  card ("implement the user system") next to three good slices.
+- README (en + zh-CN), SPEC and the usage text describe the new plan limit, the unlimited
+  mode, and the granularity/acceptance rules.
+
+### Tests
+
+- New unit tests cover the default limit (50), `--max-cards 0` (unlimited), the skipped
+  length check, the still-rejected card without acceptance, and the granularity rules and
+  worked examples in the planner and re-slice prompts.
+- An end-to-end plan test accepts 60 cards with `--max-cards 0`, rejects the same plan
+  under the default cap, and rejects a card without acceptance.
+- Runner integration fixtures now pass `--acceptance` on every card, matching the task
+  board rule that a dispatchable card must state how it is judged.
+
 ## [1.4.0] - 2026-12-04
 
 ### Changed

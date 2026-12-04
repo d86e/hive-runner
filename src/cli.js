@@ -8,6 +8,7 @@ import { changedSince, headSha, verifyInPlace, verifySnapshot } from "./verify.j
 import { loadRoles, readRolePrompt, roleConfig } from "./config.js";
 import { extractUsage, parseBudget } from "./usage.js";
 import { parseSince, readEvents, renderStats, summarize } from "./stats.js";
+import { DEFAULT_MAX_CARDS, parseMaxCards, validatePlan } from "./plan.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -21,7 +22,7 @@ const USAGE = [
   "           [--adapter dsh|claude|codex] [--exec PATH]",
   "           [--shadow] [--in-place] [--no-triage] [--dry-run] [--json]",
   "  hive-run stats [--since 24h] [--json]",
-  "  hive-run plan --goal \"...\" [--file plan.json] [--max-cards 8] [--apply]",
+  "  hive-run plan --goal \"...\" [--file plan.json] [--max-cards 50] [--apply]",
   "",
   "  --roles         role -> adapter/model/prompt map (default .hive/roles.yaml)",
   "  --budget        token budget for the round; stop taking cards when reached",
@@ -32,6 +33,9 @@ const USAGE = [
   "  --timeout       hard limit per agent (default 15m); the process group is killed",
   "  --shadow        agents write to a temp directory; the runner commits with moc",
   "  --in-place      run acceptance in the working tree instead of a HEAD snapshot",
+  "  --file          plan file the queen writes (default .hive/plan.json)",
+  "  --max-cards     most cards a plan may create (default 50; 0 = unlimited)",
+  "  --apply         create the plan's cards instead of only printing them",
   "",
   "ENVIRONMENT",
   "  HIVE_AGENT, HIVE_TASKS_BIN, HIVE_BIN, MOC_BIN, HIVE_MODEL",
@@ -52,7 +56,7 @@ function value(argv, index, flag) {
   return next;
 }
 
-function parse(argv) {
+export function parse(argv) {
   const options = {
     command: "run",
     watch: false,
@@ -75,7 +79,7 @@ function parse(argv) {
     goal: null,
     planFile: ".hive/plan.json",
     apply: false,
-    maxCards: 8,
+    maxCards: DEFAULT_MAX_CARDS,
     sinceMs: 24 * 60 * 60 * 1000,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -103,7 +107,10 @@ function parse(argv) {
     else if (arg === "--goal") options.goal = value(argv, i++, arg);
     else if (arg === "--file" || arg === "--plan-file") options.planFile = value(argv, i++, arg);
     else if (arg === "--apply") options.apply = true;
-    else if (arg === "--max-cards") options.maxCards = Number(value(argv, i++, arg));
+    else if (arg === "--max-cards") {
+      try { options.maxCards = parseMaxCards(value(argv, i++, arg)); }
+      catch (error) { fail(error.message, 2); }
+    }
     else if (arg === "--since") options.sinceMs = parseSince(value(argv, i++, arg), options.sinceMs);
     else if (arg === "-h" || arg === "--help") { process.stdout.write(USAGE + "\n"); process.exit(0); }
     else if (arg === "-V" || arg === "--version") { process.stdout.write(VERSION + "\n"); process.exit(0); }
@@ -309,18 +316,6 @@ function commandStats(options, repoPath) {
   const summary = summarize(events, { sinceMs: options.sinceMs });
   if (options.json) process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
   else process.stdout.write(renderStats(summary) + "\n");
-}
-
-function validatePlan(plan, maxCards) {
-  if (!Array.isArray(plan) || plan.length === 0) return "plan must be a non-empty array";
-  if (plan.length > maxCards) return "plan has " + plan.length + " cards, more than --max-cards " + maxCards;
-  const keys = new Set();
-  for (const entry of plan) {
-    if (!entry || !entry.title) return "every card needs a title";
-    if (!entry.acceptance || !String(entry.acceptance).trim()) return "card \"" + entry.title + "\" has no acceptance command";
-    if (entry.key) keys.add(entry.key);
-  }
-  return null;
 }
 
 async function commandPlan(options, repoPath, agent, roles) {

@@ -76,7 +76,7 @@ hive-tasks show auth-takes-an-object-dea2
 | --budget 200k | stop taking cards when the round has spent this many tokens |
 | --max-attempts 2 | fail the card with the reason "attempt limit reached" once attempt reaches this |
 | stats [--since 24h] | aggregate the event log |
-| plan --goal "..." [--apply] | run the queen, validate plan.json, create the cards |
+| plan --goal "..." [--max-cards 50] [--apply] | run the queen, validate plan.json, create the cards (0 = unlimited) |
 
 ## Why it does not use worktrees
 
@@ -111,12 +111,22 @@ once attempt reaches the limit the runner records fail with the reason "attempt 
 reached" instead of the agent's own reason, so the operator sees a terminal failure.
 
 The queen is a role, not a service: hive-run plan --goal "..." spawns one planner that
-writes plan.json, and the runner validates it (every card needs an acceptance command, at
-most --max-cards) before creating anything. Without --apply it only prints the plan.
+writes plan.json, and the runner validates it before creating anything (every card needs a
+title and an executable acceptance command, and the plan must not exceed --max-cards).
+Without --apply it only prints the plan.
+
+The planner is told to write fine-grained cards: one card is one independently verifiable
+operation (one function, one endpoint, one page element, one migration, one test file),
+because finer cards complete more often and fail less. Every card must carry an executable
+acceptance command — no acceptance, no card — and each card must fit in under 15 minutes
+with its implicit dependencies written in after. It is told to prefer 60 small cards over
+6 big ones, but never to split one operation into meaningless micro-steps. --max-cards
+defaults to 50; --max-cards 0 means unlimited: the prompt states no fixed cap and the
+runner skips the length check.
 
 ```bash
-hive-run plan --goal "auth takes an object" --max-cards 6 --file .hive/plan.json
-hive-run plan --goal "..." --file .hive/plan.json --apply
+hive-run plan --goal "auth takes an object" --file .hive/plan.json
+hive-run plan --goal "..." --max-cards 0 --file .hive/plan.json --apply   # no card cap
 hive-run stats --since 24h
 ```
 
