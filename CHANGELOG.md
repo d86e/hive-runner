@@ -35,6 +35,10 @@
 - Runner integration fixtures now pass `--acceptance` on every card, matching the task
   board rule that a dispatchable card must state how it is judged.
 
+### Published
+
+- npm: `hive-runner@1.5.0` on 2026-12-04.
+
 ## [1.4.0] - 2026-12-04
 
 ### Changed
