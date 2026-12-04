@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- docs: align README.md, README.zh-CN.md and SPEC.md with the current code — task terminology
+  (no more "cards" in current docs), claim/TTL/heartbeat and hard-timeout behaviour, PATH/npx
+  resolution and the optionality of the three CLIs, the plan default of 50 (0 = unlimited),
+  existing-task context in the planner prompt, and the role contract / queen prompt details;
+  remove unsupported size and performance claims and fix the stale demo output.
+
 ## [1.5.0] - 2026-12-04
 
 ### Changed
