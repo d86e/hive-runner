@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { exe, installSignalHandlers, parseDuration, run, spawnLong, tail } from "./util.js";
 import { renderConflictPrompt, renderPlannerPrompt, renderTaskPrompt } from "./prompt.js";
+import { randomUUID } from "node:crypto";
 import { buildSpec } from "./adapter.js";
+import { readSession, writeSession } from "./session.js";
 import { changedSince, headSha, verifyInPlace, verifySnapshot } from "./verify.js";
 import { loadRoles, readRolePrompt, roleConfig } from "./config.js";
 import { extractUsage, parseBudget } from "./usage.js";
@@ -229,7 +231,19 @@ async function workOne(task, options, repoPath, agent, roles, budgetState) {
     return { id: task.id, state: "dry-run" };
   }
 
-  const spec = buildSpec({ adapter, exec: options.exec, prompt, model: config.model, args: config.args });
+  // Keep one session per card: a retry or a reopened card continues the same
+  // conversation instead of starting from scratch.
+  const previousSession = readSession(repoPath, card.id);
+  const newSessionId = adapter === "claude" && !previousSession ? randomUUID() : null;
+  const spec = buildSpec({
+    adapter,
+    exec: options.exec,
+    prompt,
+    model: config.model,
+    args: config.args,
+    session: { id: previousSession, newId: newSessionId },
+  });
+  if (newSessionId) writeSession(repoPath, card.id, newSessionId);
   const before = headSha({ top: repoPath });
   const heartbeat = startHeartbeat(card, options, repoPath);
   const result = await spawnLong(spec, {
