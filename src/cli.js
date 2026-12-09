@@ -9,6 +9,7 @@ import { loadRoles, readRolePrompt, roleConfig } from "./config.js";
 import { extractUsage, parseBudget } from "./usage.js";
 import { parseSince, readEvents, renderStats, summarize } from "./stats.js";
 import { DEFAULT_MAX_CARDS, parseMaxCards, validatePlan } from "./plan.js";
+import { filterByPhase, gatePhase, readBoard, reconcile } from "./supervise.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -23,6 +24,7 @@ const USAGE = [
   "           [--shadow] [--in-place] [--no-triage] [--dry-run] [--json]",
   "  hive-run stats [--since 24h] [--json]",
   "  hive-run plan --goal \"...\" [--file plan.json] [--max-cards 50] [--apply]",
+  "  hive-run supervise [--once] [--concurrency N] [--role R] [--json]",
   "",
   "  --roles         role -> adapter/model/prompt map (default .hive/roles.yaml)",
   "  --budget        token budget for the round; stop taking cards when reached",
@@ -36,6 +38,7 @@ const USAGE = [
   "  --file          plan file the queen writes (default .hive/plan.json)",
   "  --max-cards     most cards a plan may create (default 50; 0 = unlimited)",
   "  --apply         create the plan's cards instead of only printing them",
+  "  supervise       reconcile expired claims, then run one gate-aware round",
   "",
   "ENVIRONMENT",
   "  HIVE_AGENT, HIVE_TASKS_BIN, HIVE_BIN, MOC_BIN, HIVE_MODEL",
@@ -86,6 +89,7 @@ export function parse(argv) {
     const arg = argv[i];
     if (arg === "stats") options.command = "stats";
     else if (arg === "plan") options.command = "plan";
+    else if (arg === "supervise") options.command = "supervise";
     else if (arg === "--watch") options.watch = true;
     else if (arg === "--once") options.watch = false;
     else if (arg === "--concurrency") options.concurrency = Number(value(argv, i++, arg));
@@ -292,12 +296,14 @@ async function round(options, repoPath, agent, roles, budgetState) {
     if (triaged) results.push({ id: "conflict:" + triaged.id, state: triaged.skipped ? "skipped" : triaged.dryRun ? "dry-run" : triaged.code === 0 ? "done" : "failed" });
   }
 
-  const ready = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["ready", "--json", "--limit", String(Math.max(options.concurrency * 2, 4))], { cwd: repoPath });
+  const readyLimit = options.readyLimit || Math.max(options.concurrency * 2, 4);
+  const ready = run(exe("hive-tasks", "HIVE_TASKS_BIN", ["hive-tasks"]), ["ready", "--json", "--limit", String(readyLimit)], { cwd: repoPath });
   if (ready.code !== 0) fail("hive-tasks ready failed: " + tail(ready.stderr));
 
   let tasks = [];
   try { tasks = JSON.parse(ready.stdout || "[]"); } catch { tasks = []; }
   if (options.role) tasks = tasks.filter((task) => task.role === options.role);
+  if (options.taskFilter) tasks = tasks.filter((task) => options.taskFilter(task));
   tasks = tasks.slice(0, options.maxTasks);
 
   for (let i = 0; i < tasks.length; i += options.concurrency) {
@@ -309,6 +315,37 @@ async function round(options, repoPath, agent, roles, budgetState) {
     results.push(...await Promise.all(batch.map((task) => workOne(task, options, repoPath, agent, roles, budgetState))));
   }
   return results;
+}
+
+/** Results that belong to a card, not to the triage or the budget marker. */
+function isCardResult(item) {
+  return item.id !== "budget" && !String(item.id).startsWith("conflict:");
+}
+
+async function commandSupervise(options, repoPath, agent, roles) {
+  const reconciled = reconcile(repoPath);
+  const board = readBoard(repoPath);
+  const gate = gatePhase(board);
+
+  // Reuse the ordinary round loop; only the phase-allowed cards reach the agents.
+  options.triage = gate.phase === "base";
+  options.readyLimit = 1000;
+  options.taskFilter = (card) => filterByPhase([card], gate.phase).length > 0;
+
+  const results = await round(options, repoPath, agent, roles, { tokens: 0 });
+  const dispatched = results.filter(isCardResult);
+  const done = dispatched.filter((item) => item.state === "done").length;
+  const failed = dispatched.filter((item) => item.state === "failed").length;
+
+  if (options.json) {
+    process.stdout.write(JSON.stringify({ reconciled, phase: gate.phase, dispatched: dispatched.length, done, failed }, null, 2) + "\n");
+  } else {
+    if (reconciled.length > 0) process.stdout.write("reconciled " + reconciled.length + " claim(s): " + reconciled.join(" ") + "\n");
+    process.stdout.write("phase " + gate.phase + " — " + gate.reason + "\n");
+    for (const item of results) process.stdout.write("[" + item.state + "] " + item.id + (item.reason ? " — " + item.reason : "") + "\n");
+    process.stdout.write(results.length === 0 ? "Nothing ready.\n" : results.length + " result(s) this round.\n");
+  }
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 function commandStats(options, repoPath) {
@@ -360,6 +397,7 @@ export async function main(argv) {
 
   if (options.command === "stats") return commandStats(options, repoPath);
   if (options.command === "plan") return commandPlan(options, repoPath, agent, roles);
+  if (options.command === "supervise") return commandSupervise(options, repoPath, agent, roles);
 
   const budgetState = { tokens: 0 };
   let backoff = 1000;
