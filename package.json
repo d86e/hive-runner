@@ -1,6 +1,6 @@
 {
   "name": "hive-runner",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "One round of agent work: triage conflicts, take task cards, spawn an agent per card, verify on a HEAD snapshot, record the result.",
   "type": "module",
   "bin": {

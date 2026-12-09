@@ -8,6 +8,25 @@
   existing-task context in the planner prompt, and the role contract / queen prompt details;
   remove unsupported size and performance claims and fix the stale demo output.
 
+## [1.6.0] - 2026-12-09
+
+### Added
+
+- **`hive-run supervise [--once] [--concurrency N] [--role R] [--json]`**: one
+  gate-aware one-shot round. It reconciles expired claims first, reads the board,
+  computes the gate phase and dispatches only the cards that phase allows, so a
+  repository's two gate labels (`gate:group`, `gate:overall`) turn the board into a
+  release pipeline. Base cards run first; group gates run only once every base card is
+  done; overall gates run only once every group gate is done; after the overall gates a
+  release is ready and nothing is dispatched. A failed card is not done and keeps
+  blocking the next gate, and a repository with no overall gate reports `no-overall`
+  instead of silently releasing. Triage runs only in the base phase.
+
+### Tests
+
+- New `test/supervise.test.mjs` covers gate detection, every phase transition, the
+  release-ready and `no-overall` outcomes and the one-shot round.
+
 ## [1.5.0] - 2026-12-04
 
 ### Changed
